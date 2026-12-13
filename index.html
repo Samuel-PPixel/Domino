@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ayudante de dominó</title>
+<style>
+:root{--bg:#f4f1ea;--card:#fff;--tx:#1f2933;--mu:#6b7280;--ac:#7c3aed;--ln:#e5e7eb}
+@media(prefers-color-scheme:dark){:root{--bg:#12121a;--card:#1d1d2b;--tx:#f3f4f6;--mu:#9ca3af;--ln:#33334a}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+main{max-width:700px;margin:0 auto;padding:18px 14px 70px}
+h1{margin:.2em 0;font-size:1.7rem;text-align:center}
+h2{margin:0 0 10px;font-size:1.05rem}
+.sub{text-align:center;color:var(--mu);margin:0 0 12px}
+.card{background:var(--card);border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 2px 10px #0002}
+button{font:inherit;border:0;border-radius:12px;padding:11px 14px;cursor:pointer;background:var(--ac);color:#fff;font-weight:700}
+button.sec{background:transparent;color:var(--tx);border:2px solid var(--ln)}
+button.sel{outline:3px solid #facc15}
+button:disabled{opacity:.4;cursor:default}
+input{font:inherit;width:100%;padding:9px;border-radius:10px;border:2px solid var(--ln);background:var(--bg);color:var(--tx);margin:3px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.f>*{flex:1}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.t{display:inline-flex;align-items:center;background:#fffdf5;color:#222;border:2px solid #222;border-radius:8px;overflow:hidden;font-weight:800;cursor:pointer}
+.t b{padding:3px 6px;min-width:22px;text-align:center}.t i{width:2px;align-self:stretch;background:#222}
+.t.off{opacity:.2;cursor:default}.t.pick{outline:3px solid #facc15;transform:scale(1.12)}
+.grid{display:flex;flex-wrap:wrap;gap:7px}
+.pc{display:inline-flex;flex-direction:column;align-items:center;border-radius:10px;padding:4px;gap:2px}
+.pc small{font-size:.72rem;font-weight:700}
+.mu{color:var(--mu)}small.mu{font-size:.85rem}
+.chip{display:inline-block;background:var(--bg);border-radius:20px;padding:3px 10px;margin:2px;font-size:.88rem}
+.chip.z{background:#fecaca;color:#7f1d1d}
+.msg{background:var(--bg);border-radius:12px;padding:10px;margin:8px 0}
+.warn{background:#fef3c7;color:#78350f;border-radius:12px;padding:10px;margin:8px 0}
+ul.ev{margin:0;padding-left:18px;font-size:.9rem}
+.stp{display:flex;align-items:center;gap:12px;justify-content:center}.stp b{font-size:1.5rem;min-width:36px;text-align:center}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const KEY="domino-ayudante";
+const $=id=>document.getElementById(id);
+let S={stage:"setup",n:6,np:4,h:7,names:[],mine:[],events:[],ui:{}};
+const parts=k=>k.split("-").map(Number), fmt=k=>k.replace("-","|");
+const todas=n=>{const r=[];for(let a=0;a<=n;a++)for(let b=a;b<=n;b++)r.push(a+"-"+b);return r;};
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}};
+const load=()=>{try{const g=JSON.parse(localStorage.getItem(KEY));if(g&&g.stage)S=g;}catch(e){}};
+const hDef=n=>n===6?7:10;
+const name=i=>S.names[i]||(i===0?"Yo":"Jugador "+(i+1));
+
+/* ---------- cálculo ---------- */
+function calc(){
+  const T=todas(S.n),np=S.np,pozo0=T.length-np*S.h;
+  const draws=Array(np).fill(0),plays=Array(np).fill(0),forb=Array.from({length:np},()=>new Set());
+  const myset=new Set(S.mine),played=new Set(),byR=new Set();
+  for(const e of S.events){
+    if(e.t==="tiro"){plays[e.p]++;played.add(e.tile);if(e.p!==0)byR.add(e.tile);}
+    else if(e.t==="paso"){if(e.p!==0){forb[e.p].add(e.a);forb[e.p].add(e.b);}}
+    else if(e.t==="robo"){draws[e.p]+=e.cnt;if(e.p===0)e.tiles.forEach(k=>myset.add(k));else forb[e.p].clear();}
+  }
+  const U=T.filter(k=>!myset.has(k)&&!byR.has(k));
+  const cnt=Array(np).fill(0);for(let p=1;p<np;p++)cnt[p]=S.h+draws[p]-plays[p];
+  const pozoLeft=pozo0-draws.reduce((a,b)=>a+b,0);
+  const warns=[];
+  if(pozo0<0)warns.push("Hay más fichas repartidas que fichas en el juego. Revisa las fichas por jugador.");
+  if(pozoLeft<0)warns.push("Se robaron más fichas de las que había en el pozo.");
+  if(cnt.some((c,p)=>p>0&&c<0))warns.push("Algún jugador tiró más fichas de las que tenía.");
+  const holders=[];for(let p=1;p<np;p++)holders.push(p);holders.push("pozo");
+  const caps=holders.map(h=>h==="pozo"?Math.max(pozoLeft,0):Math.max(cnt[h],0));
+  const allowed=U.map(k=>{const [a,b]=parts(k);
+    return holders.map((h,i)=>({h,i})).filter(o=>o.h==="pozo"||(!forb[o.h].has(a)&&!forb[o.h].has(b))).map(o=>o.i);});
+  const prob=U.map(()=>Array(holders.length).fill(0));let ok=0;
+  if(!warns.length&&U.length){
+    const order=U.map((_,i)=>i),N=1500;let tries=0;
+    while(ok<N&&tries<N*4){tries++;
+      const cap=caps.slice(),asg=[];let fail=false;
+      order.sort((x,y)=>allowed[x].length-allowed[y].length||Math.random()-.5);
+      for(const i of order){
+        const opts=allowed[i].filter(h=>cap[h]>0);
+        if(!opts.length){fail=true;break;}
+        let tot=0;for(const h of opts)tot+=cap[h];
+        let r=Math.random()*tot,ch=opts[opts.length-1];
+        for(const h of opts){r-=cap[h];if(r<=0){ch=h;break;}}
+        cap[ch]--;asg.push([i,ch]);
+      }
+      if(fail)continue;ok++;for(const [i,h] of asg)prob[i][h]++;
+    }
+    if(ok<50)warns.push("Con lo registrado no logro estimar bien (puede haber un dato mal anotado). Prueba deshacer el último movimiento.");
+    else prob.forEach(r=>r.forEach((_,i)=>r[i]/=ok));
+  }
+  return {T,U,myset,played,byR,forb,cnt,pozoLeft,pozo0,draws,plays,holders,prob,ok,warns};
+}
+const P=(C,k,p)=>{const i=C.U.indexOf(k),j=C.holders.indexOf(p);return i<0||j<0?0:C.prob[i][j];};
+
+/* ---------- vistas ---------- */
+const ficha=(k,cls="")=>{const [a,b]=parts(k);return `<span class="t ${cls}"><b>${a}</b><i></i><b>${b}</b></span>`;};
+const nums=(sel,act)=>[...Array(S.n+1).keys()].map(n=>`<button class="sec ${sel===n?"sel":""}" data-a="${act}" data-v="${n}" style="min-width:44px">${n}</button>`).join("");
+const stepper=(act,val)=>`<div class="stp"><button class="sec" data-a="${act}" data-v="-1">−</button><b>${val}</b><button class="sec" data-a="${act}" data-v="1">+</button></div>`;
+
+function vSetup(){
+  const tot=(S.n+1)*(S.n+2)/2,pozo=tot-S.np*S.h;
+  $("app").innerHTML=`<h1>🎲 Ayudante de dominó</h1><p class="sub">Anota lo que pasa en la mesa y te ayudo a deducir qué fichas tienen los demás.</p>
+  <div class="card"><h2>Tipo de dominó</h2><div class="row f">${[6,9].map(n=>`<button class="sec ${S.n===n?"sel":""}" data-a="cn" data-v="${n}">Dominó de ${n}</button>`).join("")}</div>
+  <h2 style="margin-top:16px">Jugadores (contándote a ti)</h2><div class="row f">${[2,3,4].map(n=>`<button class="sec ${S.np===n?"sel":""}" data-a="cp" data-v="${n}">${n}</button>`).join("")}</div>
+  <h2 style="margin-top:16px">Fichas que recibe cada jugador</h2>${stepper("ch",S.h)}
+  <p class="sub" style="margin-top:8px">${tot} fichas en total · ${pozo>=0?(pozo>0?`quedan ${pozo} en el pozo`:"no hay pozo"):"⚠ reparto imposible"}</p>
+  <h2 style="margin-top:12px">Nombres (opcional)</h2>
+  ${Array.from({length:S.np},(_,i)=>`<input id="nm${i}" maxlength="14" placeholder="${i===0?"Yo":"Jugador "+(i+1)}" value="${esc(S.names[i]||"")}">`).join("")}
+  <button data-a="sig" style="width:100%;margin-top:12px" ${pozo<0?"disabled":""}>Continuar</button></div>`;
+}
+function vMano(){
+  const set=new Set(S.mine);
+  $("app").innerHTML=`<h1>Tus fichas</h1><p class="sub">Toca las ${S.h} fichas que te tocaron (${S.mine.length}/${S.h})</p>
+  <div class="card"><div class="grid">${todas(S.n).map(k=>`<span data-a="m" data-v="${k}">${ficha(k,set.has(k)?"pick":"")}</span>`).join("")}</div>
+  <div class="row f" style="margin-top:14px"><button class="sec" data-a="atras">Atrás</button>
+  <button data-a="ini" ${S.mine.length===S.h?"":"disabled"}>Empezar</button></div></div>`;
+}
+function vJuego(){
+  const C=calc(),u=S.ui,np=S.np,ev=u.ev||"tiro",pl=u.p??1;
+  let h=`<div class="bar"><h1 style="margin:0;font-size:1.3rem">🎲 Ayudante</h1><button class="sec" data-a="nueva">${u.seguro?"¿Seguro? Toca otra vez":"Nueva partida"}</button></div>`;
+  C.warns.forEach(w=>h+=`<div class="warn">⚠ ${w}</div>`);
+
+  // --- registro
+  h+=`<div class="card"><h2>➕ Anotar lo que pasó</h2><div class="row">${Array.from({length:np},(_,i)=>`<button class="sec ${pl===i?"sel":""}" data-a="jp" data-v="${i}">${esc(name(i))}</button>`).join("")}</div>
+  <div class="row f" style="margin-top:10px">${[["tiro","Tiró ficha"],["paso","Pasó"],["robo","Robó"]].map(([k,t])=>`<button class="${ev===k?"":"sec"}" data-a="ev" data-v="${k}">${t}</button>`).join("")}</div>`;
+  let listo=false;
+  if(ev==="tiro"){
+    const pool=pl===0?[...C.myset].filter(k=>!C.played.has(k)):C.U;
+    h+=`<p class="mu">Toca la ficha que ${pl===0?"tiraste":"tiró "+esc(name(pl))}:</p><div class="grid">${pool.map(k=>`<span data-a="tile" data-v="${k}">${ficha(k,u.tile===k?"pick":"")}</span>`).join("")}</div>`;
+    listo=!!u.tile;
+  } else if(ev==="paso"){
+    h+=`<p class="mu">¿Qué números había en los dos extremos de la mesa?</p><b>Extremo 1</b><div class="row">${nums(u.a,"ea")}</div><b>Extremo 2</b><div class="row">${nums(u.b,"eb")}</div>`;
+    listo=u.a!=null&&u.b!=null;
+  } else if(pl===0){
+    h+=`<p class="mu">Toca la(s) ficha(s) que robaste:</p><div class="grid">${C.U.map(k=>`<span data-a="rt" data-v="${k}">${ficha(k,(u.rt||[]).includes(k)?"pick":"")}</span>`).join("")}</div>`;
+    listo=(u.rt||[]).length>0;
+  } else {
+    h+=`<p class="mu">¿Cuántas fichas robó ${esc(name(pl))}?</p>${stepper("rc",u.cnt||1)}<p class="mu">Al robar, olvido lo que sabía que no tenía (pudo robarlo).</p>`;
+    listo=true;
+  }
+  h+=`<button data-a="reg" style="width:100%;margin-top:12px" ${listo?"":"disabled"}>Registrar</button></div>`;
+
+  // --- resumen
+  h+=`<div class="card"><h2>📋 Resumen</h2><p class="mu" style="margin-top:0">Fichas sin ver: <b>${C.U.length}</b>${C.pozo0>0?` · En el pozo: <b>${Math.max(C.pozoLeft,0)}</b>`:""}</p>`;
+  for(let p=1;p<np;p++){
+    const i=C.holders.indexOf(p),rows=C.U.map((k,j)=>({k,pr:C.prob[j][i]})).sort((a,b)=>b.pr-a.pr);
+    const seguras=rows.filter(r=>r.pr>=.995&&C.ok>=50),prob=rows.filter(r=>r.pr<.995&&r.pr>=.05).slice(0,6),f=[...C.forb[p]].sort();
+    h+=`<div style="padding:10px 0;border-top:1px solid var(--ln)"><b>${esc(name(p))}</b> · le quedan <b>${C.cnt[p]}</b> fichas<br>
+      ${f.length?`<span class="chip z">No tiene: ${f.join(", ")}</span>`:`<small class="mu">Aún no se ha pasado.</small>`}
+      ${seguras.length?`<div><small class="mu">Casi seguro tiene:</small> ${seguras.map(r=>ficha(r.k)).join(" ")}</div>`:""}
+      ${prob.length?`<div><small class="mu">Más probables:</small> ${prob.map(r=>`<span class="chip">${fmt(r.k)} ${Math.round(r.pr*100)}%</span>`).join("")}</div>`:""}</div>`;
+  }
+  h+=`<div style="padding:10px 0;border-top:1px solid var(--ln)"><b>Números</b> <small class="mu">(fichas sin ver con ese número)</small><br>`+
+    [...Array(S.n+1).keys()].map(v=>{const c=C.U.filter(k=>parts(k).includes(v)).length;return `<span class="chip ${c?"":"z"}">${v}: ${c?c:"agotado"}</span>`;}).join("")+`</div></div>`;
+
+  // --- tablero de probabilidades
+  const sv=u.sv>0&&u.sv<np?u.sv:1,si=C.holders.indexOf(sv);
+  h+=`<div class="card"><h2>🎯 Tablero de probabilidades</h2><div class="row">${Array.from({length:np-1},(_,k)=>`<button class="sec ${sv===k+1?"sel":""}" data-a="sv" data-v="${k+1}">${esc(name(k+1))}</button>`).join("")}</div>
+   <p class="mu">Probabilidad de que ${esc(name(sv))} tenga cada ficha (estimada):</p><div class="grid">${C.U.map((k,j)=>{const p=C.prob[j][si];
+    return `<span class="pc" style="background:rgba(124,58,237,${(p*.85).toFixed(2)});${p>.5?"color:#fff":""}">${ficha(k)}<small>${Math.round(p*100)}%</small></span>`;}).join("")}</div></div>`;
+
+  // --- historial
+  h+=`<div class="card"><div class="bar"><h2 style="margin:0">Historial</h2><button class="sec" data-a="undo" ${S.events.length?"":"disabled"}>↩ Deshacer</button></div>
+   <ul class="ev">${S.events.slice().reverse().slice(0,10).map(e=>`<li>${esc(name(e.p))} ${e.t==="tiro"?"tiró "+fmt(e.tile):e.t==="paso"?`pasó (extremos ${e.a} y ${e.b})`:"robó "+e.cnt}</li>`).join("")||"<li class='mu'>Todavía no hay movimientos.</li>"}</ul>
+   <button data-a="dl" style="width:100%;margin-top:12px">⬇ Descargar resumen</button></div>`;
+  $("app").innerHTML=h;
+}
+function render(){ S.stage==="setup"?vSetup():S.stage==="hand"?vMano():vJuego(); }
+
+function descargar(){
+  const C=calc(),f=new Date();
+  const fecha=f.toLocaleDateString("es",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+  const iso=f.getFullYear()+"-"+String(f.getMonth()+1).padStart(2,"0")+"-"+String(f.getDate()).padStart(2,"0");
+  let t=`AYUDANTE DE DOMINÓ (de ${S.n}) - RESUMEN\nFecha: ${fecha}\nAño: ${f.getFullYear()}\n\nMis fichas actuales: ${[...C.myset].filter(k=>!C.played.has(k)).map(fmt).join("  ")}\nFichas sin ver: ${C.U.length}${C.pozo0>0?" · En el pozo: "+Math.max(C.pozoLeft,0):""}\n\n`;
+  for(let p=1;p<S.np;p++){
+    const i=C.holders.indexOf(p),rows=C.U.map((k,j)=>({k,pr:C.prob[j][i]})).sort((a,b)=>b.pr-a.pr).filter(r=>r.pr>=.05).slice(0,8);
+    t+=`${name(p)}: le quedan ${C.cnt[p]} fichas\n  No tiene los números: ${[...C.forb[p]].sort().join(", ")||"(aún no se sabe)"}\n  Más probables: ${rows.map(r=>fmt(r.k)+" "+Math.round(r.pr*100)+"%").join(", ")||"-"}\n\n`;
+  }
+  t+="Números sin ver: "+[...Array(S.n+1).keys()].map(v=>v+"="+C.U.filter(k=>parts(k).includes(v)).length).join(", ")+"\n\nMovimientos:\n"+S.events.map((e,i)=>`${i+1}. ${name(e.p)} ${e.t==="tiro"?"tiró "+fmt(e.tile):e.t==="paso"?"pasó (extremos "+e.a+" y "+e.b+")":"robó "+e.cnt}`).join("\n")+"\n";
+  const url=URL.createObjectURL(new Blob(["\ufeff"+t],{type:"text/plain;charset=utf-8"}));
+  const a=document.createElement("a");a.href=url;a.download="domino-"+iso+".txt";document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+$("app").onclick=e=>{
+  const el=e.target.closest("[data-a]");if(!el)return;
+  const a=el.dataset.a,v=el.dataset.v,u=S.ui;
+  if(a==="cn"){S.n=+v;S.h=hDef(S.n);}
+  else if(a==="cp"){S.np=+v;}
+  else if(a==="ch"){S.h=Math.max(1,Math.min(Math.floor((S.n+1)*(S.n+2)/2/S.np)+2,S.h+ +v));}
+  else if(a==="sig"){S.names=Array.from({length:S.np},(_,i)=>($("nm"+i).value||"").trim());S.mine=[];S.stage="hand";}
+  else if(a==="atras"){S.stage="setup";}
+  else if(a==="m"){const i=S.mine.indexOf(v);if(i>=0)S.mine.splice(i,1);else if(S.mine.length<S.h)S.mine.push(v);}
+  else if(a==="ini"){S.stage="play";S.events=[];S.ui={ev:"tiro",p:1};}
+  else if(a==="jp"){u.p=+v;u.tile=null;u.rt=[];}
+  else if(a==="ev"){u.ev=v;u.tile=null;u.a=u.b=null;u.rt=[];}
+  else if(a==="tile"){u.tile=v;}
+  else if(a==="ea"){u.a=+v;} else if(a==="eb"){u.b=+v;}
+  else if(a==="rc"){u.cnt=Math.max(1,(u.cnt||1)+ +v);}
+  else if(a==="rt"){u.rt=u.rt||[];const i=u.rt.indexOf(v);i>=0?u.rt.splice(i,1):u.rt.push(v);}
+  else if(a==="sv"){u.sv=+v;}
+  else if(a==="reg"){
+    const p=u.p??1,ev=u.ev||"tiro";
+    if(ev==="tiro"&&u.tile)S.events.push({t:"tiro",p,tile:u.tile});
+    else if(ev==="paso"&&u.a!=null&&u.b!=null)S.events.push({t:"paso",p,a:u.a,b:u.b});
+    else if(ev==="robo"){ if(p===0&&(u.rt||[]).length)S.events.push({t:"robo",p,cnt:u.rt.length,tiles:[...u.rt]}); else if(p!==0)S.events.push({t:"robo",p,cnt:u.cnt||1}); }
+    u.tile=null;u.a=u.b=null;u.rt=[];u.cnt=1;
+  }
+  else if(a==="undo"){S.events.pop();}
+  else if(a==="dl"){descargar();return;}
+  else if(a==="nueva"){
+    if(!u.seguro){u.seguro=1;clearTimeout(window._t);window._t=setTimeout(()=>{S.ui.seguro=0;render();},4000);}
+    else{S.stage="setup";S.events=[];S.mine=[];S.ui={};}
+  }
+  save();render();
+};
+if(typeof document!=="undefined"&&!window.__test){load();render();}
+</script>
+</body>
+</html>
